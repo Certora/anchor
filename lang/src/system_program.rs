@@ -7,11 +7,14 @@ pub use crate::solana_program::system_program::ID;
 ///
 /// The Certora Prover does not execute other programs, so a CPI to the System Program would
 /// leave every account as it was. These functions make the change the System Program makes,
-/// and fail where it fails. Two differences remain:
-/// - Signer checks, including PDA signer seeds, are not made, so more calls succeed than on
-///   chain.
-/// - A failure is returned as an `Err` to the caller. On chain, a failed CPI aborts the whole
-///   transaction.
+/// and fail where it fails, leaving the accounts unchanged. They accept more than the chain
+/// does, because these conditions are not checked:
+/// - the accounts sign, directly or through PDA signer seeds;
+/// - the accounts are writable, and the System Program is among the caller's accounts;
+/// - the data of an account passed to `assign` is all zeros.
+///
+/// On chain a failed CPI aborts the transaction. Here the caller receives an `Err`, and what it
+/// changed before the call stays changed.
 mod model {
     use crate::prelude::*;
     use crate::solana_program::program_error::ProgramError;
@@ -19,7 +22,8 @@ mod model {
     /// `solana_system_interface::MAX_PERMITTED_DATA_LENGTH`.
     const MAX_PERMITTED_DATA_LENGTH: u64 = 10 * 1024 * 1024;
 
-    /// `SystemError`'s codes, as the System Program returns them.
+    /// `SystemError`'s codes. A failure the runtime reports has no `ProgramError` equivalent, so
+    /// those return the nearest one.
     const ACCOUNT_ALREADY_IN_USE: u32 = 0;
     const RESULT_WITH_NEGATIVE_LAMPORTS: u32 = 1;
     const INVALID_ACCOUNT_DATA_LENGTH: u32 = 3;
@@ -34,22 +38,43 @@ mod model {
         account.owner == &super::ID
     }
 
+    /// The runtime lets only an account's owner debit it, so ownership matters only when
+    /// lamports move.
     #[inline(always)]
-    pub fn transfer(from: &AccountInfo, to: &AccountInfo, lamports: u64) -> Result<()> {
-        if from.data_len() != 0 || !is_system_owned(from) {
+    fn check_debit(from: &AccountInfo, lamports: u64) -> Result<()> {
+        if from.data_len() != 0 {
             return Err(ProgramError::InvalidArgument.into());
         }
-        let from_lamports = from.lamports();
-        if from_lamports < lamports {
+        if from.lamports() < lamports {
             return Err(system_error(RESULT_WITH_NEGATIVE_LAMPORTS));
         }
-        **from.try_borrow_mut_lamports()? = from_lamports - lamports;
-        let to_lamports = to
+        if lamports > 0 && !is_system_owned(from) {
+            return Err(ProgramError::InvalidArgument.into());
+        }
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn move_lamports(from: &AccountInfo, to: &AccountInfo, lamports: u64) -> Result<()> {
+        let from_after = from.lamports() - lamports;
+        let to_after = to
             .lamports()
             .checked_add(lamports)
-            .ok_or(ProgramError::ArithmeticOverflow)?;
-        **to.try_borrow_mut_lamports()? = to_lamports;
+            .ok_or(ProgramError::InvalidArgument)?;
+        **from.try_borrow_mut_lamports()? = from_after;
+        **to.try_borrow_mut_lamports()? = to_after;
         Ok(())
+    }
+
+    /// Two `AccountInfo`s with one key are the same account on chain, but a harness may give
+    /// them separate balances.
+    #[inline(always)]
+    pub fn transfer(from: &AccountInfo, to: &AccountInfo, lamports: u64) -> Result<()> {
+        check_debit(from, lamports)?;
+        if from.key == to.key {
+            return Ok(());
+        }
+        move_lamports(from, to, lamports)
     }
 
     /// `resize` also enforces the runtime's limit on how much a CPI may grow an account
@@ -79,6 +104,8 @@ mod model {
         Ok(())
     }
 
+    /// The System Program allocates, assigns, then transfers. The transfer's conditions are
+    /// checked first here, so that a failure changes nothing.
     #[inline(always)]
     pub fn create_account(
         from: &AccountInfo,
@@ -90,9 +117,17 @@ mod model {
         if to.lamports() > 0 {
             return Err(system_error(ACCOUNT_ALREADY_IN_USE));
         }
+        check_debit(from, lamports)?;
+        // The account would be paying for itself: it has no lamports, and `space` gives it data.
+        if from.key == to.key && (lamports > 0 || space > 0) {
+            return Err(ProgramError::InvalidArgument.into());
+        }
         allocate(to, space)?;
         assign(to, owner)?;
-        transfer(from, to, lamports)
+        if lamports > 0 {
+            move_lamports(from, to, lamports)?;
+        }
+        Ok(())
     }
 }
 
