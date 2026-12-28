@@ -5,6 +5,9 @@ pub use solana_program::system_program::ID;
 
 /// The System Program's effect on the accounts, applied in place of the CPI.
 ///
+/// Only the `certora` feature compiles this in. The runtime rejects a program that writes to
+/// accounts it does not own, so a program built with it cannot run on chain.
+///
 /// The Certora Prover does not execute other programs, so a CPI to the System Program would
 /// leave every account as it was. These functions make the change the System Program makes,
 /// and fail where it fails, leaving the accounts unchanged. They accept more than the chain
@@ -15,6 +18,7 @@ pub use solana_program::system_program::ID;
 ///
 /// On chain a failed CPI aborts the transaction. Here the caller receives an `Err`, and what it
 /// changed before the call stays changed.
+#[cfg(feature = "certora")]
 mod model {
     use crate::prelude::*;
     use crate::solana_program::program_error::ProgramError;
@@ -170,7 +174,23 @@ pub fn allocate<'a, 'b, 'c, 'info>(
     ctx: CpiContext<'a, 'b, 'c, 'info, Allocate<'info>>,
     space: u64,
 ) -> Result<()> {
-    model::allocate(&ctx.accounts.account_to_allocate, space)
+    #[cfg(feature = "certora")]
+    {
+        model::allocate(&ctx.accounts.account_to_allocate, space)
+    }
+    #[cfg(not(feature = "certora"))]
+    {
+        let ix = crate::solana_program::system_instruction::allocate(
+            ctx.accounts.account_to_allocate.key,
+            space,
+        );
+        crate::solana_program::program::invoke_signed(
+            &ix,
+            &[ctx.accounts.account_to_allocate],
+            ctx.signer_seeds,
+        )
+        .map_err(Into::into)
+    }
 }
 
 #[derive(Accounts)]
@@ -209,7 +229,23 @@ pub fn assign<'a, 'b, 'c, 'info>(
     ctx: CpiContext<'a, 'b, 'c, 'info, Assign<'info>>,
     owner: &Pubkey,
 ) -> Result<()> {
-    model::assign(&ctx.accounts.account_to_assign, owner)
+    #[cfg(feature = "certora")]
+    {
+        model::assign(&ctx.accounts.account_to_assign, owner)
+    }
+    #[cfg(not(feature = "certora"))]
+    {
+        let ix = crate::solana_program::system_instruction::assign(
+            ctx.accounts.account_to_assign.key,
+            owner,
+        );
+        crate::solana_program::program::invoke_signed(
+            &ix,
+            &[ctx.accounts.account_to_assign],
+            ctx.signer_seeds,
+        )
+        .map_err(Into::into)
+    }
 }
 
 #[derive(Accounts)]
@@ -271,7 +307,26 @@ pub fn create_account<'a, 'b, 'c, 'info>(
     space: u64,
     owner: &Pubkey,
 ) -> Result<()> {
-    model::create_account(&ctx.accounts.from, &ctx.accounts.to, lamports, space, owner)
+    #[cfg(feature = "certora")]
+    {
+        model::create_account(&ctx.accounts.from, &ctx.accounts.to, lamports, space, owner)
+    }
+    #[cfg(not(feature = "certora"))]
+    {
+        let ix = crate::solana_program::system_instruction::create_account(
+            ctx.accounts.from.key,
+            ctx.accounts.to.key,
+            lamports,
+            space,
+            owner,
+        );
+        crate::solana_program::program::invoke_signed(
+            &ix,
+            &[ctx.accounts.from, ctx.accounts.to],
+            ctx.signer_seeds,
+        )
+        .map_err(Into::into)
+    }
 }
 
 #[derive(Accounts)]
@@ -397,7 +452,24 @@ pub fn transfer<'a, 'b, 'c, 'info>(
     ctx: CpiContext<'a, 'b, 'c, 'info, Transfer<'info>>,
     lamports: u64,
 ) -> Result<()> {
-    model::transfer(&ctx.accounts.from, &ctx.accounts.to, lamports)
+    #[cfg(feature = "certora")]
+    {
+        model::transfer(&ctx.accounts.from, &ctx.accounts.to, lamports)
+    }
+    #[cfg(not(feature = "certora"))]
+    {
+        let ix = crate::solana_program::system_instruction::transfer(
+            ctx.accounts.from.key,
+            ctx.accounts.to.key,
+            lamports,
+        );
+        crate::solana_program::program::invoke_signed(
+            &ix,
+            &[ctx.accounts.from, ctx.accounts.to],
+            ctx.signer_seeds,
+        )
+        .map_err(Into::into)
+    }
 }
 
 #[derive(Accounts)]
