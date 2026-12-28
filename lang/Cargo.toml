@@ -62,6 +62,9 @@ anchor-debug = [
     "anchor-attribute-program/anchor-debug",
     "anchor-derive-accounts/anchor-debug",
 ]
+# For Certora Prover builds only: `system_program` helpers change the accounts instead of issuing a
+# CPI. A program built with it cannot run on chain.
+certora = []
 derive = []
 event-cpi = [
     "anchor-attribute-event/event-cpi",
