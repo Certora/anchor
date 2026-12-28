@@ -11,6 +11,9 @@ description = "Solana Sealevel eDSL"
 [features]
 allow-missing-optionals = ["anchor-derive-accounts/allow-missing-optionals"]
 init-if-needed = ["anchor-derive-accounts/init-if-needed"]
+# For Certora Prover builds only: `system_program` helpers change the accounts instead of issuing a
+# CPI. A program built with it cannot run on chain.
+certora = []
 derive = []
 default = []
 anchor-debug = [
